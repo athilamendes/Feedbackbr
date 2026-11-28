@@ -143,14 +143,15 @@ nav button[aria-current="page"]{background:var(--brand);color:var(--brand-fg)}
         <button class="chip" data-fmt="feed" type="button">Feed (4:5)</button>
       </div>
       <img id="okCard" alt="Foto com as logos" hidden style="width:100%;border-radius:12px">
-      <button class="btn wa" id="okShare" type="button" hidden>📲 Enviar foto + obrigado no WhatsApp</button>
-      <button class="btn sun" id="okSalvarCard" type="button" hidden>⬇ Salvar foto com logos</button>
-      <a class="btn wa" id="okWa" target="_blank" rel="noopener">Mandar “obrigado” no WhatsApp</a>
+      <button class="btn wa" id="okShare" type="button" hidden>📲 Mandar obrigado + foto no WhatsApp</button>
+      <p class="hint" id="okShareHint" hidden style="font-size:1rem;color:var(--fg)"></p>
+      <a class="btn ghost" id="okWa" target="_blank" rel="noopener">Mandar só o obrigado (sem foto)</a>
+      <button class="btn ghost" id="okSalvarCard" type="button" hidden>⬇ Salvar foto com logos</button>
       <div style="display:flex;flex-direction:column;gap:8px;width:100%;text-align:left">
         <label>WhatsApp do gerente (recebe a ficha)<input id="gerente" type="tel" inputmode="tel" placeholder="(85) 99999-9999"></label>
         <a class="btn ghost" id="okGerente" target="_blank" rel="noopener">📋 Enviar ficha pro gerente</a>
       </div>
-      <p class="hint" id="okHint">1) Salve a foto com logos (ou toque e segure na foto). 2) Abra o WhatsApp. 3) Anexe a foto na conversa.</p>
+      <p class="hint" id="okHint">O WhatsApp não deixa um site anexar a foto sozinho. Por isso o botão verde copia a foto e abre a conversa do cliente: lá é só colar.</p>
       <button class="btn main" id="btnNova" type="button">+ Nova visita</button>
     </div>
   </section>
@@ -272,25 +273,35 @@ nav button[aria-current="page"]{background:var(--brand);color:var(--brand-fg)}
     return await new Promise(r=>c.toBlob(r,"image/jpeg",0.9));
   }
   async function saveCard(blob,nome){
-    if(!downloads||!blob) return false;
+    if(!blob) return false;
     const fn=(cardFmt==="stories"?"stories-":"feed-")+"obrigado-"+((nome||"cliente").toLowerCase().normalize("NFD").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")||"cliente")+".jpg";
+    if(!downloads){ try{ const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=fn; document.body.appendChild(a); a.click(); a.remove(); return true }catch(e){ return false } }
     try{ await downloads.save({filename:fn,data:blob}); return true }catch(e){ return false }
   }
   function paintFmt(){ document.querySelectorAll("[data-fmt]").forEach(x=>x.setAttribute("aria-pressed",x.dataset.fmt===cardFmt)); }
   paintFmt();
   function buildOk(){
-    $("okCard").hidden=true; $("okSalvarCard").hidden=true; $("okShare").hidden=true; cardBlob=null;
+    $("okCard").hidden=true; $("okSalvarCard").hidden=true; $("okShare").hidden=true; cardBlob=null; cardPng=null; $("okShareHint").hidden=true;
     if(!lastSrc){ $("fmtBox").hidden=true; return; } $("fmtBox").hidden=false;
     makeCard(lastSrc,lastNome).then(b=>{ cardBlob=b; $("okCard").src=URL.createObjectURL(b); $("okCard").hidden=false;
-      $("okSalvarCard").dataset.nome=lastNome; $("okSalvarCard").textContent="⬇ Salvar foto com logos"; $("okSalvarCard").hidden=!downloads; $("okShare").hidden=!canShareFiles(); $("okShare").textContent="📲 Enviar foto + obrigado no WhatsApp"; }).catch(()=>{});
+      $("okSalvarCard").dataset.nome=lastNome; $("okSalvarCard").textContent="⬇ Salvar foto com logos"; $("okSalvarCard").hidden=false; cardPng=toPng(b); $("okShare").hidden=!waLink(lastV||{}); $("okShare").textContent="📲 Mandar obrigado + foto no WhatsApp"; $("okShareHint").hidden=true; }).catch(()=>{});
   }
   document.querySelectorAll("[data-fmt]").forEach(b=>b.onclick=()=>{ cardFmt=b.dataset.fmt; ls.set("fb_fmt",cardFmt); paintFmt(); buildOk(); });
   function obrigadoTxt(v){ const primeiro=((v&&v.nome)||"").trim().split(/\s+/)[0]||""; return `Olá${primeiro?", "+primeiro:""}! Obrigado pela visita${v&&v.tipo==="Loja"?" à nossa loja":" ao nosso stand"}${v&&v.evento?" no "+v.evento:""}. Foi um prazer conversar com você. Qualquer coisa, é só chamar aqui!`; }
   function canShareFiles(){ try{ return !!(navigator.canShare&&navigator.canShare({files:[new File([new Blob(["x"])],"t.jpg",{type:"image/jpeg"})]})) }catch(e){ return false } }
-  $("okShare").onclick=async()=>{
-    if(!cardBlob) return;
-    try{ await navigator.share({files:[new File([cardBlob],"obrigado.jpg",{type:"image/jpeg"})],text:obrigadoTxt(lastV)}); $("okShare").textContent="✔ Enviado"; }
-    catch(e){ if(e&&e.name==="AbortError") return; $("okShare").hidden=true; $("okHint").textContent="Este navegador não deixa anexar direto. Salve a foto, toque em Mandar obrigado e anexe a foto."; }
+  let cardPng=null;
+  function toPng(blob){ return loadImg(URL.createObjectURL(blob)).then(i=>{ const c=document.createElement("canvas"); c.width=i.width; c.height=i.height; c.getContext("2d").drawImage(i,0,0); return new Promise(r=>c.toBlob(r,"image/png")) }); }
+  $("okShare").onclick=()=>{
+    const wl=waLink(lastV||{}); if(!wl||!cardBlob) return;
+    const hint=$("okShareHint"); let how="";
+    // 1) copiar a foto (fica pronta para colar na conversa)
+    let copied=false;
+    try{ if(navigator.clipboard&&window.ClipboardItem&&cardPng){ navigator.clipboard.write([new ClipboardItem({"image/png":cardPng})]).catch(()=>{ saveCard(cardBlob,lastNome); hint.textContent="📥 Não deu para copiar, então a foto foi salva no celular. Na conversa, toque no 📎 e escolha a foto."; }); copied=true; } }catch(e){ copied=false }
+    if(copied) how="📋 Foto copiada! Na conversa, toque e segure na caixa de mensagem e escolha Colar. Depois envie.";
+    else { saveCard(cardBlob,lastNome); how="📥 Foto salva no celular. Na conversa, toque no 📎 e escolha a foto."; }
+    hint.textContent=how; hint.hidden=false;
+    // 2) abrir a conversa do cliente com o obrigado
+    const w=window.open(wl,"_blank"); if(!w){ try{ location.href=wl }catch(e){} }
   };
   $("okSalvarCard").onclick=async()=>{ const ok=await saveCard(cardBlob,$("okSalvarCard").dataset.nome); if(ok) $("okSalvarCard").textContent="✔ Foto salva. Agora abra o WhatsApp"; };
 
